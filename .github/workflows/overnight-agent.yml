@@ -54,16 +54,23 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Run Gemini CLI Agent
-        uses: google-github-actions/run-gemini-cli@main
         env:
+          RAW_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_CLI_TRUST_WORKSPACE: "true"
-        with:
-          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
-          prompt: |
-            Work on the following task in this Python/Streamlit repository. Keep changes minimal, clean, and add unit tests in tests/ when adding new logic:
-            ${{ steps.prep.outputs.task }}
+          TASK_TEXT: ${{ steps.prep.outputs.task }}
+        run: |
+          if [[ "$RAW_KEY" == AQ.* ]]; then
+            export GOOGLE_API_KEY="$RAW_KEY"
+            export GOOGLE_GENAI_USE_VERTEXAI="true"
+          else
+            export GEMINI_API_KEY="$RAW_KEY"
+          fi
 
-            Before finishing, run `ruff check .` and `pytest` (if tests/ exists) and ensure they pass.
+          npx -y @google/gemini-cli@latest --yolo -p "Work on the following task in this Python/Streamlit repository. Keep changes minimal, clean, and add unit tests in tests/ when adding new logic:
+
+          $TASK_TEXT
+
+          Before finishing, run ruff check . and pytest (if tests/ exists) and ensure they pass."
 
       - name: Verify Quality Gates (Ruff + PyTest)
         run: |
