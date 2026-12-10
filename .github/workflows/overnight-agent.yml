@@ -1,0 +1,80 @@
+name: Overnight Autonomous Agent
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "Task description for the overnight agent"
+        required: true
+        type: string
+
+jobs:
+  overnight-agent:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'auto-agent'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Gemini CLI Agent
+        uses: google-github-actions/run-gemini-cli@main
+        env:
+          TASK_TEXT: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.task || format('Issue #{0}: {1}\n\n{2}', github.event.issue.number, github.event.issue.title, github.event.issue.body) }}
+        with:
+          gemini-api-key: ${{ secrets.GEMINI_API_KEY }}
+          prompt: |
+            Work on the following task in this Python/Streamlit repository. Keep changes minimal, clean, and add unit tests in tests/ when adding new logic:
+            ${{ env.TASK_TEXT }}
+
+            Before finishing, run `ruff check .` and `pytest` (if tests/ exists) and ensure they pass.
+
+      - name: Verify Quality Gates (Ruff + PyTest)
+        run: |
+          ruff check .
+          if [ -d "tests" ]; then
+            pytest tests/ -q
+          fi
+
+      - name: Create Pull Request if changes exist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "No file changes produced by agent."
+            exit 0
+          fi
+
+          BRANCH="agent/run-${{ github.run_id }}"
+          git config user.name "overnight-agent[bot]"
+          git config user.email "overnight-agent[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add -A
+          git commit -m "chore(agent): automated changes for run ${{ github.run_id }}"
+          git push -u origin "$BRANCH"
+
+          TITLE="Agent PR: Automated run #${{ github.run_id }}"
+          BODY="Automated changes verified by Ruff and PyTest."
+          if [ "${{ github.event_name }}" = "issues" ]; then
+            TITLE="Agent PR: Fix #${{ github.event.issue.number }} - ${{ github.event.issue.title }}"
+            BODY="Closes #${{ github.event.issue.number }}\n\nVerified by Ruff and PyTest."
+          fi
+
+          gh pr create --title "$TITLE" --body "$BODY" --base main --head "$BRANCH"
