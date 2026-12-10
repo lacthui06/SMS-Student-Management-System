@@ -34,15 +34,32 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Prepare Task Prompt
+        id: prep
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_TASK: ${{ github.event.inputs.task }}
+          ISSUE_NUM: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          {
+            echo "task<<EOF_TASK"
+            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              printf '%s\n' "$DISPATCH_TASK"
+            else
+              printf 'Issue #%s: %s\n\n%s\n' "$ISSUE_NUM" "$ISSUE_TITLE" "$ISSUE_BODY"
+            fi
+            echo "EOF_TASK"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Run Gemini CLI Agent
         uses: google-github-actions/run-gemini-cli@main
-        env:
-          TASK_TEXT: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.task || format('Issue #{0}: {1}\n\n{2}', github.event.issue.number, github.event.issue.title, github.event.issue.body) }}
         with:
           gemini-api-key: ${{ secrets.GEMINI_API_KEY }}
           prompt: |
             Work on the following task in this Python/Streamlit repository. Keep changes minimal, clean, and add unit tests in tests/ when adding new logic:
-            ${{ env.TASK_TEXT }}
+            ${{ steps.prep.outputs.task }}
 
             Before finishing, run `ruff check .` and `pytest` (if tests/ exists) and ensure they pass.
 
